@@ -44,7 +44,7 @@ class _DefaultPaywallState extends State<DefaultPaywall> {
   Widget build(BuildContext context) {
     return PaywallLayout(
       style: widget.paywall.style,
-      safeArea: widget.paywall.safeArea ?? false,
+      safeArea: widget.paywall.safeArea,
       children: [
         _buildHero(),
         _buildHeader(),

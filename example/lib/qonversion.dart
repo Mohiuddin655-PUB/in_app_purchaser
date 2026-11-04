@@ -187,11 +187,6 @@ class QonversionInAppPurchaseDelegate extends InAppPurchaseDelegate {
   }
 
   @override
-  Future<void> purchased(InAppPurchaseResultSuccess result) async {
-    // handle purchased
-  }
-
-  @override
   Future<InAppPurchaseProfile?> restore() {
     return instance.restore().then(profile);
   }

@@ -35,7 +35,7 @@ dependencies:
     path: ../
 
   adapty_flutter: ^3.11.1
-  purchases_flutter: ^9.6.0
+  purchases_flutter: ^10.17.0
   qonversion_flutter: ^10.0.2
 
 

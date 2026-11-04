@@ -1,3 +1,22 @@
+## 2.4.0
+
+* Fixed: a fetch waited 5 s after loading, and a placement once loaded could never be fetched again; a failed
+  load is now retried a few times instead.
+* Fixed: logout (and a logout while offline) clears the cached premium status, so the next account on the phone
+  isn't premium; login updates it; a login or logout while offline is done when the connection comes back.
+* Fixed: re-init no longer disposes the static state notifiers widgets listen to; the delegate is disposed.
+* Fixed: purchase, purchaseAt and restore before init; restore's result from the store, not config; a placement
+  change while offline; no placements; a fetched paywall now in the current language; stream errors.
+* Fixed: `formatZeros` turned "100" into "1"; `PaywallBuilder` kept the initial paywall on a new placement;
+  `InAppPurchaseProvider` started offline (new `connection`, default true).
+* Fixed: `FontWeight.index` deprecation.
+* Added: `InAppPurchaseProduct.type` (subscription, consumable, non-consumable; only subscriptions are refused
+  when already premium), `title`, `period`, `introPrice`, `introPriceString`, `introPeriod`, `hasFreeTrial`.
+* Added: `InAppPurchaser.refresh`, `sync`, `canMakePayments`, `managementUrl`, `presentCodeRedemption`,
+  `setAttributes`, `activeAccessLevel`, `expiresAt`, `willRenew`, `activeProductId`, with delegate methods that
+  have defaults, so existing delegates keep working.
+* Example: RevenueCat on purchases_flutter 10, with the new fields and methods.
+
 ## 2.3.1
 ## 2.3.0
 

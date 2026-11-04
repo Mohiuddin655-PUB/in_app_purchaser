@@ -20,8 +20,12 @@ class RevenueCatInAppPurchaseDelegate extends InAppPurchaseDelegate {
 
   @override
   Stream<InAppPurchaseProfile> get stream {
-    final controller = StreamController();
-    Purchases.addCustomerInfoUpdateListener(controller.add);
+    late final StreamController<CustomerInfo> controller;
+    void listener(CustomerInfo info) => controller.add(info);
+    controller = StreamController(
+      onListen: () => Purchases.addCustomerInfoUpdateListener(listener),
+      onCancel: () => Purchases.removeCustomerInfoUpdateListener(listener),
+    );
     return controller.stream.asyncMap(profile);
   }
 
@@ -47,7 +51,18 @@ class RevenueCatInAppPurchaseDelegate extends InAppPurchaseDelegate {
       return InAppPurchaseProduct(
         id: e.storeProduct.identifier,
         plan: e.storeProduct.title,
+        type: switch (e.storeProduct.productCategory) {
+          ProductCategory.subscription => InAppPurchaseProductType.subscription,
+          ProductCategory.nonSubscription =>
+            InAppPurchaseProductType.consumable,
+          _ => InAppPurchaseProductType.unknown,
+        },
+        title: e.storeProduct.title,
         description: e.storeProduct.description,
+        period: e.storeProduct.subscriptionPeriod,
+        introPrice: e.storeProduct.introductoryPrice?.price,
+        introPriceString: e.storeProduct.introductoryPrice?.priceString,
+        introPeriod: e.storeProduct.introductoryPrice?.period,
         currencyCode: e.storeProduct.currencyCode,
         currencySymbol: e.storeProduct.currencyCode,
         price: e.storeProduct.price,
@@ -197,12 +212,30 @@ class RevenueCatInAppPurchaseDelegate extends InAppPurchaseDelegate {
   }
 
   @override
-  Future<void> purchased(InAppPurchaseResultSuccess result) async {
-    // handle purchased
+  Future<InAppPurchaseProfile?> restore() {
+    return Purchases.restorePurchases().then(profile);
   }
 
   @override
-  Future<InAppPurchaseProfile?> restore() {
-    return Purchases.restorePurchases().then(profile);
+  Future<void> sync() => Purchases.syncPurchasesForResult();
+
+  @override
+  Future<bool> canMakePayments() => Purchases.canMakePayments();
+
+  @override
+  Future<Uri?> managementUrl() async {
+    final url = (await Purchases.getCustomerInfo()).managementURL;
+    return url == null ? null : Uri.tryParse(url);
+  }
+
+  @override
+  Future<void> presentCodeRedemption() =>
+      Purchases.presentCodeRedemptionSheet();
+
+  @override
+  Future<void> setAttributes(Map<String, String?> attributes) {
+    // RevenueCat removes an attribute set to an empty string.
+    return Purchases.setAttributes(
+        attributes.map((k, v) => MapEntry(k, v ?? '')));
   }
 }

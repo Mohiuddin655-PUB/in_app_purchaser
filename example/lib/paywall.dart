@@ -84,10 +84,8 @@ class _PaywallPageState extends State<PaywallPage> {
           placement: "default",
           builder: (context, paywall) {
             final hasSkipPaywall = paywall.skipMode;
-            return WillPopScope(
-              onWillPop: !widget.isBackMode || !hasSkipPaywall
-                  ? () async => false
-                  : null,
+            return PopScope(
+              canPop: widget.isBackMode && hasSkipPaywall,
               child: DefaultPaywall(
                 onSkipped: hasSkipPaywall ? _back : null,
                 paywall: paywall,

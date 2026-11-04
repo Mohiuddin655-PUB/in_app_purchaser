@@ -162,7 +162,11 @@ class InAppPurchaser extends ChangeNotifier {
     Map<String, List<int>>? ignorableIndexes,
     List<String>? ignorableUsers,
   }) async {
-    iOrNull?.dispose();
+    final old = iOrNull;
+    if (old != null) {
+      old._ownsDelegate = !identical(old._delegate, delegate);
+      old.dispose();
+    }
     _resetStaticState();
     iOrNull = InAppPurchaser._(
       delegate: delegate,
@@ -186,37 +190,29 @@ class InAppPurchaser extends ChangeNotifier {
     await i.configure();
   }
 
+  /// The static notifiers live as long as the app: widgets keep listening to them across re-inits, so they are
+  /// reset, never disposed.
   static void _resetStaticState() {
-    _safeDisposeNotifier(initState);
-    _safeDisposeNotifier(profileState);
-    _safeDisposeNotifier(adjustSdkState);
-    _safeDisposeNotifier(facebookSdkState);
-    _safeDisposeNotifier(loginState);
-    _safeDisposeNotifier(logoutState);
-    _safeDisposeNotifier(loadingState);
-    _safeDisposeNotifier(purchasingState);
-    _safeDisposeNotifier(restoringState);
-    _safeDisposeNotifier(premiumStatus);
-
-    initState = ValueNotifier(InAppPurchaseState.none);
-    profileState = ValueNotifier(InAppPurchaseState.none);
-    adjustSdkState = ValueNotifier(InAppPurchaseState.none);
-    facebookSdkState = ValueNotifier(InAppPurchaseState.none);
-    loginState = ValueNotifier(InAppPurchaseState.none);
-    logoutState = ValueNotifier(InAppPurchaseState.none);
-    loadingState = ValueNotifier(InAppPurchaseState.none);
-    purchasingState = ValueNotifier(InAppPurchaseState.none);
-    restoringState = ValueNotifier(InAppPurchaseState.none);
-    premiumStatus = ValueNotifier(false);
-  }
-
-  static void _safeDisposeNotifier(ValueNotifier notifier) {
-    try {
-      notifier.dispose();
-    } catch (_) {
-      // Already disposed or never used — safe to ignore.
+    for (final state in [
+      initState,
+      profileState,
+      adjustSdkState,
+      facebookSdkState,
+      loginState,
+      logoutState,
+      loadingState,
+      purchasingState,
+      restoringState,
+    ]) {
+      state.value = InAppPurchaseState.none;
     }
+    premiumStatus.value = false;
   }
+
+  bool get _alive => identical(iOrNull, this);
+
+  /// False when the next init reuses the delegate: then it isn't disposed with this purchaser.
+  bool _ownsDelegate = true;
 
   void _log(Object? msg, [String? method]) {
     if (!logEnabled) return;
@@ -237,7 +233,7 @@ class InAppPurchaser extends ChangeNotifier {
       await _delegate.init(uid);
       _log("initialized!");
       initState.value = InAppPurchaseState.done;
-      if (_connection) _load();
+      if (_connection) unawaited(_load());
     } catch (e) {
       initState.value = InAppPurchaseState.failed;
       if (logThrowEnabled) throw "initialization error [$e]";
@@ -245,15 +241,29 @@ class InAppPurchaser extends ChangeNotifier {
     }
   }
 
-  void _load() {
-    _sub?.cancel();
-    _sub = _delegate.stream.listen(_listen);
-    _emit("initProfile", initProfile);
-    if (!kIsWeb && Platform.isIOS) {
-      _emit("initAdjust", initAdjust);
-      _emit("initFacebookSdk", initFacebookSdk);
+  Future<void> _load() async {
+    // Swapped at once, so two quick reconnects can't leave two subscriptions.
+    unawaited(_sub?.cancel());
+    _sub = _delegate.stream.listen(
+      (data) => _listen(data).catchError((Object e) => _log(e, "stream error")),
+      onError: (Object e) => _log(e, "stream error"),
+    );
+    // A login or logout asked for while offline.
+    try {
+      if (_pendingLogout) {
+        await logout();
+      } else if (_pendingLogin != null) {
+        await login(_pendingLogin!, isDefaultPremium: _premiumDefault);
+      }
+    } catch (e) {
+      _log(e, "pending account error");
     }
-    fetchAll();
+    unawaited(_retry(initProfile));
+    if (!kIsWeb && Platform.isIOS) {
+      unawaited(_retry(initAdjust));
+      unawaited(_retry(initFacebookSdk));
+    }
+    await fetchAll();
   }
 
   static void changeConnection(bool connection) {
@@ -261,7 +271,7 @@ class InAppPurchaser extends ChangeNotifier {
     if (i._connection == connection) return;
     i._connection = connection;
     if (i._connection) {
-      i._load();
+      unawaited(i._load());
     } else {
       i._sub?.cancel();
       i.notify();
@@ -271,7 +281,7 @@ class InAppPurchaser extends ChangeNotifier {
   static ValueNotifier<InAppPurchaseState> profileState =
       ValueNotifier(InAppPurchaseState.none);
 
-  Future<void> initProfile() async {
+  Future<bool> initProfile() async {
     try {
       if (!i._connection) throw "No internet";
       _log("profile initializing...");
@@ -279,62 +289,61 @@ class InAppPurchaser extends ChangeNotifier {
       final fetchedProfile = await _delegate.profile(null);
       profile = fetchedProfile;
       await _check(fetchedProfile);
-      _emitters["initProfile"] = 10;
       _log("profile initialized!");
       profileState.value = InAppPurchaseState.done;
+      return true;
     } catch (e) {
       profileState.value = InAppPurchaseState.failed;
       if (logThrowEnabled) throw "profile initialization error [$e]";
       _log(e, "profile initialization error");
+      return false;
     }
   }
 
   static ValueNotifier<InAppPurchaseState> adjustSdkState =
       ValueNotifier(InAppPurchaseState.none);
 
-  Future<void> initAdjust() async {
+  Future<bool> initAdjust() async {
     try {
       if (!i._connection) throw "No internet";
       _log("adjust sdk initializing...");
       adjustSdkState.value = InAppPurchaseState.running;
       await _delegate.initAdjustSdk();
       i.configDelegate?.sdkLoaded('adjust');
-      _emitters["initAdjust"] = 10;
       _log("adjust sdk initialized!");
       adjustSdkState.value = InAppPurchaseState.done;
+      return true;
     } catch (e) {
       adjustSdkState.value = InAppPurchaseState.failed;
       if (logThrowEnabled) throw "adjust sdk initialization error [$e]";
       _log(e, "adjust sdk initialization error");
+      return false;
     }
   }
 
   static ValueNotifier<InAppPurchaseState> facebookSdkState =
       ValueNotifier(InAppPurchaseState.none);
 
-  Future<void> initFacebookSdk() async {
+  Future<bool> initFacebookSdk() async {
     try {
       if (!i._connection) throw "No internet";
       _log("facebook sdk initializing...");
       facebookSdkState.value = InAppPurchaseState.running;
       await _delegate.initFacebookSdk();
       i.configDelegate?.sdkLoaded('facebook');
-      _emitters["initFacebookSdk"] = 10;
       _log("facebook sdk initialized!");
       facebookSdkState.value = InAppPurchaseState.done;
+      return true;
     } catch (e) {
       facebookSdkState.value = InAppPurchaseState.failed;
       if (logThrowEnabled) throw "facebook sdk initialization error [$e]";
       _log(e, "facebook sdk initialization error");
+      return false;
     }
   }
 
   void _disposeInit() {
     _sub?.cancel();
-    initState.dispose();
-    profileState.dispose();
-    adjustSdkState.dispose();
-    facebookSdkState.dispose();
   }
 
   /// --------------------------------------------------------------------------
@@ -345,17 +354,23 @@ class InAppPurchaser extends ChangeNotifier {
   /// EMITTER START
   /// --------------------------------------------------------------------------
 
-  final Map<String, int> _emitters = {};
-
-  Future<void> _emit(String name, Future<void> Function() callback) async {
-    final count = _emitters[name] ?? 0;
-    if (count > 5) return;
-    try {
-      await callback();
-    } catch (e) {
-      _emitters[name] = count + 1;
+  /// Runs [callback] until it works, up to [attempts] times, waiting longer after each failure; stops when the
+  /// connection drops or this purchaser is replaced.
+  Future<void> _retry(
+    Future<bool> Function() callback, {
+    int attempts = 3,
+  }) async {
+    for (var n = 1; n <= attempts; n++) {
+      bool done;
+      try {
+        done = await callback();
+      } catch (_) {
+        done = false;
+      }
+      if (done || n == attempts) return;
+      await Future.delayed(Duration(seconds: 5 * n));
+      if (!_alive || !_connection) return;
     }
-    await Future.delayed(const Duration(seconds: 5));
   }
 
   /// --------------------------------------------------------------------------
@@ -439,8 +454,11 @@ class InAppPurchaser extends ChangeNotifier {
       _log("checking_premium...");
       if (data != null) profile = data;
       final effectiveData = data ?? await _fetchProfileSilently();
-      final status =
-          effectiveData == null ? false : await _checkProfile(effectiveData);
+      if (effectiveData == null) {
+        _log("no profile: status unchanged", "checking_premium");
+        return premiumStatus.value;
+      }
+      final status = await _checkProfile(effectiveData);
       configDelegate?.saveStoreStatus(status);
       premiumStatus.value = status;
       _log(status, "hasPremium");
@@ -618,17 +636,27 @@ class InAppPurchaser extends ChangeNotifier {
   static ValueNotifier<InAppPurchaseState> loginState =
       ValueNotifier(InAppPurchaseState.none);
 
+  String? _pendingLogin;
+  bool _pendingLogout = false;
+
   static Future<void> login(String uid, {bool isDefaultPremium = false}) async {
     if (iOrNull == null || uid.isEmpty) return;
+    i._pendingLogout = false;
     try {
-      if (!i._connection) throw "No internet";
+      if (!i._connection) {
+        // Done when the connection comes back.
+        i._pendingLogin = uid;
+        i._premiumDefault = isDefaultPremium;
+        i.uid = uid;
+        throw "No internet";
+      }
       i._log("logging...");
       loginState.value = InAppPurchaseState.running;
       await i._delegate.login(uid);
+      i._pendingLogin = null;
       i._premiumDefault = isDefaultPremium;
       i.uid = uid;
-      final freshProfile = await i._fetchProfileSilently();
-      premiumStatus.value = await check(freshProfile ?? i.profile);
+      await i._check(null);
       i.configDelegate?.statusChanged(isPremiumWithoutAd);
       i.configDelegate?.loggedIn();
       i._log("loggedIn");
@@ -636,7 +664,7 @@ class InAppPurchaser extends ChangeNotifier {
     } catch (e) {
       loginState.value = InAppPurchaseState.failed;
       if (i.logThrowEnabled) throw "logging_failed [$e]";
-      i._log("logging_failed");
+      i._log(e, "logging_failed");
     }
     i.notify();
   }
@@ -646,29 +674,37 @@ class InAppPurchaser extends ChangeNotifier {
 
   static Future<void> logout() async {
     if (iOrNull == null) return;
+    i._pendingLogin = null;
     try {
-      if (!i._connection) throw "No internet";
+      if (!i._connection) {
+        // Done when the connection comes back; this phone stops being premium now.
+        i._pendingLogout = true;
+        i._clearUser();
+        throw "No internet";
+      }
       i._log("logging_out...");
       logoutState.value = InAppPurchaseState.running;
       await i._delegate.logout();
-      i.profile = null;
-      i._premiumDefault = false;
-      premiumStatus.value = false;
-      i.uid = null;
+      i._pendingLogout = false;
+      i._clearUser();
       i.configDelegate?.loggedOut();
       i._log("loggedOut");
       logoutState.value = InAppPurchaseState.done;
     } catch (e) {
       logoutState.value = InAppPurchaseState.failed;
       if (i.logThrowEnabled) throw "logged_out_failed [$e]";
-      i._log("logged_out_failed");
+      i._log(e, "logged_out_failed");
     }
     i.notify();
   }
 
-  void _disposePremiumChecker() {
-    loginState.dispose();
-    logoutState.dispose();
+  void _clearUser() {
+    profile = null;
+    _premiumDefault = false;
+    premiumStatus.value = false;
+    uid = null;
+    configDelegate?.saveStoreStatus(false);
+    configDelegate?.statusChanged(isPremiumWithoutAd);
   }
 
   /// --------------------------------------------------------------------------
@@ -685,12 +721,11 @@ class InAppPurchaser extends ChangeNotifier {
 
   Map<String, Paywall> get paywalls => _paywalls;
 
-  Future<void> _fetch(
-    String key,
+  Future<bool> _fetch(
     String placement, [
     bool loader = false,
   ]) async {
-    if (!i._connection) return;
+    if (!i._connection) return false;
     final state = fetchingState(placement);
     try {
       _log("offering fetching...");
@@ -702,20 +737,22 @@ class InAppPurchaser extends ChangeNotifier {
         state.value = InAppPurchaseState.failed;
         if (loader) loadingState.value = InAppPurchaseState.failed;
         i.configDelegate?.paywallLoaded(placement);
-        return;
+        return false;
       }
       _offerings[placement] = result;
-      _paywalls[placement] = Paywall.fromOffering(result, dark: dark);
+      _paywalls[placement] =
+          Paywall.fromOffering(result, dark: dark).localized(locale);
       i.configDelegate?.paywallLoaded(placement);
-      _emitters[key] = 10;
       _log("offering fetched");
       state.value = InAppPurchaseState.done;
       if (loader) loadingState.value = InAppPurchaseState.done;
+      return true;
     } catch (e) {
       state.value = InAppPurchaseState.failed;
       if (loader) loadingState.value = InAppPurchaseState.failed;
       if (logThrowEnabled) throw "offering error [$e]";
       _log(e, "offering error");
+      return false;
     }
   }
 
@@ -726,8 +763,7 @@ class InAppPurchaser extends ChangeNotifier {
   }) async {
     if (iOrNull == null) return;
     if (!i._connection) return;
-    final key = "_fetch:$placement";
-    await i._emit(key, () => i._fetch(key, placement, loader));
+    await i._retry(() => i._fetch(placement, loader));
     if (notifiable) i.notify();
   }
 
@@ -749,7 +785,10 @@ class InAppPurchaser extends ChangeNotifier {
   String? _previousPlacement;
 
   String get placement {
-    return _placement ?? _defaultPlacement ?? _delegate.placements.first;
+    return _placement ??
+        _defaultPlacement ??
+        _delegate.placements.firstOrNull ??
+        'default';
   }
 
   static String? get placementId => iOrNull?.placement;
@@ -793,10 +832,11 @@ class InAppPurchaser extends ChangeNotifier {
 
   static void changePlacement(String? placement, {bool notifiable = true}) {
     if (iOrNull == null) return;
-    if (!i._connection) return;
     i._previousPlacement = i._placement;
     i._placement = placement;
-    if (placement != null && !i._offerings.containsKey(placement)) {
+    if (i._connection &&
+        placement != null &&
+        !i._offerings.containsKey(placement)) {
       fetch(placement, notifiable: notifiable, loader: true);
     }
     i.configDelegate?.paywallChanged(i.placement);
@@ -813,7 +853,6 @@ class InAppPurchaser extends ChangeNotifier {
   }
 
   void _disposeOffering() {
-    loadingState.dispose();
     for (var state in _fetchingStates.values) {
       state.dispose();
     }
@@ -834,8 +873,9 @@ class InAppPurchaser extends ChangeNotifier {
     InAppPurchaseProduct product, {
     bool force = false,
   }) async {
+    if (iOrNull == null) return InAppPurchaseResultFailed();
     try {
-      if (!force && isPremiumWithoutAd) {
+      if (!force && product.type.isSubscription && isPremiumWithoutAd) {
         i._log("purchasing_failed: already purchased");
         purchasingState.value = InAppPurchaseState.exist;
         i.configDelegate?.statusChanged(true);
@@ -889,6 +929,7 @@ class InAppPurchaser extends ChangeNotifier {
     String? placement,
     bool force = false,
   }) async {
+    if (iOrNull == null) return InAppPurchaseResultFailed();
     i._log("purchasing_at[$index]");
     placement ??= i.placement;
     if (placement.isEmpty) {
@@ -918,6 +959,7 @@ class InAppPurchaser extends ChangeNotifier {
       ValueNotifier(InAppPurchaseState.none);
 
   static Future<InAppPurchaseProfile?> restore([bool silent = false]) async {
+    if (iOrNull == null) return null;
     try {
       i._log("restoring...");
       if (!silent) restoringState.value = InAppPurchaseState.running;
@@ -928,7 +970,8 @@ class InAppPurchaser extends ChangeNotifier {
       if (resolvedProfile != null) i.configDelegate?.restored(resolvedProfile);
       i._log(status, "restored");
       if (!silent) {
-        if (isPremiumWithoutAd) {
+        // From the store's answer: not premium given by config or ads.
+        if (status) {
           restoringState.value = InAppPurchaseState.exist;
         } else {
           restoringState.value = InAppPurchaseState.empty;
@@ -944,10 +987,99 @@ class InAppPurchaser extends ChangeNotifier {
     }
   }
 
-  void _disposePurchaseAndRestore() {
-    purchasingState.dispose();
-    restoringState.dispose();
+  /// --------------------------------------------------------------------------
+  /// ACCOUNT START
+  /// --------------------------------------------------------------------------
+
+  /// Fetches the profile again and updates the premium status (e.g. when the app comes back to the foreground).
+  static Future<bool> refresh({bool notifiable = true}) async {
+    if (iOrNull == null || !i._connection) return isPremiumWithoutAd;
+    await i._check(null);
+    i.configDelegate?.statusChanged(isPremiumWithoutAd);
+    if (notifiable) i.notify();
+    return isPremiumWithoutAd;
   }
+
+  /// Sends the store's purchases to the service without the store's sign-in prompt (unlike [restore]).
+  static Future<void> sync() async {
+    if (iOrNull == null || !i._connection) return;
+    try {
+      await i._delegate.sync();
+      await refresh();
+    } catch (e) {
+      if (i.logThrowEnabled) throw "syncing error [$e]";
+      i._log(e, "syncing error");
+    }
+  }
+
+  /// Whether this device can make payments (e.g. not blocked by parental controls).
+  static Future<bool> canMakePayments() async {
+    if (iOrNull == null) return false;
+    try {
+      return await i._delegate.canMakePayments();
+    } catch (e) {
+      i._log(e, "can_make_payments error");
+      return false;
+    }
+  }
+
+  /// Where the user manages or cancels their subscription, if the service knows it.
+  static Future<Uri?> managementUrl() async {
+    if (iOrNull == null || !i._connection) return null;
+    try {
+      return await i._delegate.managementUrl();
+    } catch (e) {
+      i._log(e, "management_url error");
+      return null;
+    }
+  }
+
+  /// Shows the store's sheet for redeeming an offer code (iOS only).
+  static Future<void> presentCodeRedemption() async {
+    if (iOrNull == null || kIsWeb || !Platform.isIOS) return;
+    try {
+      await i._delegate.presentCodeRedemption();
+    } catch (e) {
+      i._log(e, "code_redemption error");
+    }
+  }
+
+  /// Sets attributes on the service's user (e.g. email, display name); a `null` value removes one.
+  static Future<void> setAttributes(Map<String, String?> attributes) async {
+    if (iOrNull == null || attributes.isEmpty) return;
+    try {
+      await i._delegate.setAttributes(attributes);
+    } catch (e) {
+      i._log(e, "attributes error");
+    }
+  }
+
+  /// The active access level that ends last, or `null` with none.
+  static InAppPurchaseAccessLevel? get activeAccessLevel {
+    final levels =
+        iOrNull?.profile?.accessLevels.values.where((e) => e.isActive).toList();
+    if (levels == null || levels.isEmpty) return null;
+    levels.sort((a, b) {
+      if (a.isLifetime != b.isLifetime) return a.isLifetime ? 1 : -1;
+      final x = a.expiresAt ?? DateTime(9999);
+      final y = b.expiresAt ?? DateTime(9999);
+      return x.compareTo(y);
+    });
+    return levels.last;
+  }
+
+  /// When the premium access ends; `null` with none or for life.
+  static DateTime? get expiresAt => activeAccessLevel?.expiresAt;
+
+  /// Whether the premium access renews by itself.
+  static bool get willRenew => activeAccessLevel?.willRenew ?? false;
+
+  /// The store's id of the product giving the premium access.
+  static String? get activeProductId => activeAccessLevel?.vendorProductId;
+
+  /// --------------------------------------------------------------------------
+  /// ACCOUNT END
+  /// --------------------------------------------------------------------------
 
   /// --------------------------------------------------------------------------
   /// PURCHASE AND RESTORE END
@@ -956,9 +1088,8 @@ class InAppPurchaser extends ChangeNotifier {
   @override
   void dispose() {
     _disposeInit();
-    _disposePremiumChecker();
     _disposeOffering();
-    _disposePurchaseAndRestore();
+    if (_ownsDelegate) _delegate.dispose();
     super.dispose();
   }
 }

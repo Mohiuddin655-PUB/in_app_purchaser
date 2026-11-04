@@ -25,14 +25,16 @@ class _PaywallBuilderState extends State<PaywallBuilder> {
   late Paywall paywall = widget.initial;
 
   void _check([bool notify = true]) {
-    final x = InAppPurchaser.paywall(widget.placement);
+    final x = InAppPurchaser.paywall(widget.placement) ?? paywall;
     if (x == paywall) return;
-    if (notify) setState(() => paywall = x ?? paywall);
+    paywall = x;
+    if (notify && mounted) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
+    _check(false);
     InAppPurchaser.iOrNull?.addListener(_check);
   }
 

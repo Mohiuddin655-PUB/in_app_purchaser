@@ -17,11 +17,13 @@ class InAppPurchaseProvider extends InheritedWidget {
     bool initialCheck = false,
     Duration initialCheckDuration = const Duration(seconds: 5),
     bool logEnabled = true,
+    bool connection = true,
     OnPurchaserCallback? onStatus,
     required InAppPurchaseDelegate delegate,
     required Widget child,
   }) : super(
           child: _Support(
+            connection: connection,
             enabled: enabled,
             initialCheck: initialCheck,
             initialCheckDuration: initialCheckDuration,
@@ -40,6 +42,7 @@ class _Support extends StatefulWidget {
   final bool enabled;
   final bool initialCheck;
   final bool logEnabled;
+  final bool connection;
   final Duration initialCheckDuration;
   final OnPurchaserCallback? onStatus;
   final InAppPurchaseDelegate delegate;
@@ -50,6 +53,7 @@ class _Support extends StatefulWidget {
     required this.initialCheck,
     required this.initialCheckDuration,
     required this.logEnabled,
+    required this.connection,
     required this.onStatus,
     required this.delegate,
     required this.child,
@@ -70,7 +74,9 @@ class _SupportState extends State<_Support> {
     await InAppPurchaser.init(
       delegate: widget.delegate,
       logEnabled: widget.logEnabled,
+      connection: widget.connection,
     );
+    if (!mounted) return;
     InAppPurchaser.i.addListener(_onPurchaserChanged);
 
     if (widget.initialCheck) {

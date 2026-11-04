@@ -23,9 +23,13 @@ abstract class InAppPurchaseConfigDelegate {
   /// Strips trailing zeros (and optionally the decimal separator) from a
   /// formatted price string.
   ///
-  /// Example: `"9.00"` → `"9"`, `"9.90"` → `"9.9"`.
+  /// Example: `"9.00"` → `"9"`, `"9.90"` → `"9.9"`; `"100"` and `"1.000"` stay.
   String formatZeros(String value) {
-    return value.replaceAll(RegExp(r'([.]*0+)$'), '');
+    final match = RegExp(r'\.(\d{1,2})$').firstMatch(value);
+    if (match == null) return value;
+    final decimals = match.group(1)!.replaceAll(RegExp(r'0+$'), '');
+    final whole = value.substring(0, match.start);
+    return decimals.isEmpty ? whole : '$whole.$decimals';
   }
 
   /// Rounds [value] to the nearest "99-cent" psychological price point.

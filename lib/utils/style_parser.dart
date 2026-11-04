@@ -20,7 +20,7 @@ abstract final class StyleParser {
   static FontWeight? parserFontWeight(Object? source) {
     try {
       return FontWeight.values.firstWhere((e) {
-        if (e.index == source) return true;
+        if (e.value ~/ 100 - 1 == source) return true;
         if (e.value == source) return true;
         if (e.toString() == source) return true;
         return false;

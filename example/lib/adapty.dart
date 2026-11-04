@@ -184,15 +184,10 @@ class AdaptyInAppPurchaseDelegate extends InAppPurchaseDelegate {
           return InAppPurchaseResultSuccess(
             product: product,
             profile: await profile(result.profile),
-            jwsTransaction: result.jwsTransaction,
+            jwsTransaction: result.appleJwsTransaction,
           );
       }
     });
-  }
-
-  @override
-  Future<void> purchased(InAppPurchaseResultSuccess result) async {
-    // handle purchased
   }
 
   @override
