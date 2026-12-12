@@ -1,3 +1,8 @@
+## 2.4.1
+
+* Added: `refresh(fresh: true)` drops the service's cached profile first (the delegate's new `invalidate`), so a
+  cancel, refund or expiry made outside the app shows on the next refresh.
+
 ## 2.4.0
 
 * Fixed: a fetch waited 5 s after loading, and a placement once loaded could never be fetched again; a failed

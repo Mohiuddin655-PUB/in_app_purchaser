@@ -55,6 +55,9 @@ abstract class InAppPurchaseDelegate {
   /// Sends the store's purchases to the service without the store's sign-in prompt.
   Future<void> sync() async {}
 
+  /// Drops the service's cached profile, so the next [profile] read comes from its server.
+  Future<void> invalidate() async {}
+
   /// Whether this device can make payments.
   Future<bool> canMakePayments() async => true;
 

@@ -992,8 +992,10 @@ class InAppPurchaser extends ChangeNotifier {
   /// --------------------------------------------------------------------------
 
   /// Fetches the profile again and updates the premium status (e.g. when the app comes back to the foreground).
-  static Future<bool> refresh({bool notifiable = true}) async {
+  /// With [fresh], the service's cached profile is dropped first, so changes made outside the app show too.
+  static Future<bool> refresh({bool notifiable = true, bool fresh = false}) async {
     if (iOrNull == null || !i._connection) return isPremiumWithoutAd;
+    if (fresh) await i._delegate.invalidate();
     await i._check(null);
     i.configDelegate?.statusChanged(isPremiumWithoutAd);
     if (notifiable) i.notify();
