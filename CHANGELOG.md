@@ -1,3 +1,9 @@
+## 2.4.2
+
+* Fixed: premium stayed on after the subscription's end while the app was open, so buying it again answered "already
+  purchased" without asking the store. An access level now counts only until its `expiresAt` (a grace period and a
+  lifetime still count); when it passes, listeners are told and the service is asked once whether it was renewed.
+
 ## 2.4.1
 
 * Added: `refresh(fresh: true)` drops the service's cached profile first (the delegate's new `invalidate`), so a

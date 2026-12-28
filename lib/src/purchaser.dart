@@ -461,6 +461,7 @@ class InAppPurchaser extends ChangeNotifier {
       final status = await _checkProfile(effectiveData);
       configDelegate?.saveStoreStatus(status);
       premiumStatus.value = status;
+      _watchEnd(effectiveData);
       _log(status, "hasPremium");
       return status;
     } catch (e) {
@@ -486,6 +487,67 @@ class InAppPurchaser extends ChangeNotifier {
     notify();
   }
 
+  /// When the premium access of the last checked profile ends; `null` with none or without an end.
+  DateTime? _endsAt;
+  Timer? _endTimer;
+
+  /// A web timer longer than about 24 days fires at once.
+  static const _endTimerMax = Duration(days: 1);
+
+  bool get _ended => !(_endsAt?.isAfter(DateTime.now()) ?? true);
+
+  /// The service calls a level active until its profile is fetched again, so its end is looked at here too. A grace
+  /// period has no end of its own here: the service ends it.
+  static bool _isOn(InAppPurchaseAccessLevel level) {
+    if (!level.isActive) return false;
+    if (level.isLifetime || level.isInGracePeriod) return true;
+    return level.expiresAt?.isAfter(DateTime.now()) ?? true;
+  }
+
+  void _watchEnd(InAppPurchaseProfile? data) {
+    _endsAt = null;
+    final levels = data?.accessLevels.values.where(_isOn) ?? const [];
+    for (final level in levels) {
+      final end = level.expiresAt;
+      if (end == null || level.isLifetime || level.isInGracePeriod) {
+        _endsAt = null;
+        break;
+      }
+      if (_endsAt?.isBefore(end) ?? true) _endsAt = end;
+    }
+    _startEndTimer();
+  }
+
+  void _startEndTimer() {
+    _endTimer?.cancel();
+    final end = _endsAt;
+    if (end == null || !_alive) return;
+    final left = end.difference(DateTime.now());
+    _endTimer = Timer(left < _endTimerMax ? left : _endTimerMax, () {
+      if (_ended) {
+        unawaited(_end());
+      } else {
+        _startEndTimer();
+      }
+    });
+  }
+
+  /// The premium access has ended with nothing said by the service: it stops now, and the service is asked whether it
+  /// was renewed.
+  Future<void> _end() async {
+    if (!_alive) return;
+    _log("ended", "hasPremium");
+    configDelegate?.saveStoreStatus(false);
+    premiumStatus.value = false;
+    configDelegate?.statusChanged(isPremiumWithoutAd);
+    notify();
+    try {
+      await refresh(fresh: true);
+    } catch (e) {
+      _log(e, "refresh after end error");
+    }
+  }
+
   bool get premium => isPremiumWithoutAd;
 
   static bool get isPremium => isPremiumUser();
@@ -497,12 +559,13 @@ class InAppPurchaser extends ChangeNotifier {
     if (!i._enabled) return true;
     if ((withAd ?? true) && i._adEnabled) return true;
     if (i._premiumDefault) return true;
-    if (premiumStatus.value) return true;
+    if (premiumStatus.value && !i._ended) return true;
     if ((uid ?? i.uid ?? '').isNotEmpty &&
         i._ignorableUsers.contains(uid ?? i.uid)) {
       return true;
     }
     if (!i._connection) return i.configDelegate?.offlineStatus ?? false;
+    if (i._ended) return false;
     return i.configDelegate?.cachedStatus ?? false;
   }
 
@@ -524,7 +587,7 @@ class InAppPurchaser extends ChangeNotifier {
 
   Future<bool> _checkProfile(InAppPurchaseProfile data) async {
     if (data.accessLevels.isEmpty) return false;
-    return data.accessLevels.values.any((level) => level.isActive);
+    return data.accessLevels.values.any(_isOn);
   }
 
   static Future<bool> check([InAppPurchaseProfile? data]) async {
@@ -702,6 +765,7 @@ class InAppPurchaser extends ChangeNotifier {
     profile = null;
     _premiumDefault = false;
     premiumStatus.value = false;
+    _watchEnd(null);
     uid = null;
     configDelegate?.saveStoreStatus(false);
     configDelegate?.statusChanged(isPremiumWithoutAd);
@@ -1059,7 +1123,7 @@ class InAppPurchaser extends ChangeNotifier {
   /// The active access level that ends last, or `null` with none.
   static InAppPurchaseAccessLevel? get activeAccessLevel {
     final levels =
-        iOrNull?.profile?.accessLevels.values.where((e) => e.isActive).toList();
+        iOrNull?.profile?.accessLevels.values.where(_isOn).toList();
     if (levels == null || levels.isEmpty) return null;
     levels.sort((a, b) {
       if (a.isLifetime != b.isLifetime) return a.isLifetime ? 1 : -1;
@@ -1089,6 +1153,7 @@ class InAppPurchaser extends ChangeNotifier {
 
   @override
   void dispose() {
+    _endTimer?.cancel();
     _disposeInit();
     _disposeOffering();
     if (_ownsDelegate) _delegate.dispose();
